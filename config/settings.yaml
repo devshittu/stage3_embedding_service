@@ -1,0 +1,201 @@
+# Stage 3 Embedding Generation Service Configuration
+# ====================================================
+
+# General Configuration
+general:
+  service_name: "stage3_embedding_service"
+  version: "1.0.0"
+  environment: "production"  # development, staging, production
+  log_level: "INFO"  # DEBUG, INFO, WARNING, ERROR, CRITICAL
+
+# Embedding Generation Configuration
+embedding:
+  # Model configuration (sentence-transformers)
+  model_name: "sentence-transformers/all-mpnet-base-v2"  # 768-dimensional embeddings
+  device: "cuda"  # cuda for GPU, cpu for CPU
+  batch_size: 32  # Batch size for encoding (increase for faster processing)
+  normalize_embeddings: true  # L2-normalize for cosine similarity
+
+  # Model cache directory
+  model_cache_dir: "/root/.cache/huggingface"
+
+  # GPU optimization
+  use_fp16: false  # Use FP16 for faster inference (requires modern GPU)
+  max_seq_length: 384  # Maximum sequence length for input texts
+
+# Vector Storage Configuration
+storage:
+  # Enabled backends (can enable multiple for redundancy)
+  enabled_backends:
+    - "faiss"
+    # - "pinecone"  # Uncomment to enable Pinecone
+
+  # Primary backend for search operations
+  primary_backend: "faiss"
+
+  # FAISS Configuration (local vector storage)
+  faiss:
+    storage_dir: "data/vector_indices"
+    use_gpu: true  # Use GPU for FAISS index operations
+    index_type: "flat"  # flat, ivf, hnsw
+    # IVF settings (for index_type: ivf)
+    nlist: 100  # Number of clusters
+    # HNSW settings (for index_type: hnsw)
+    hnsw_m: 32  # Number of connections per layer
+    hnsw_ef_construction: 200  # Size of dynamic candidate list
+
+  # Pinecone Configuration (cloud vector storage)
+  pinecone:
+    api_key: "${PINECONE_API_KEY}"  # Set via environment variable
+    environment: "us-west1-gcp"  # Pinecone environment
+    cloud: "aws"  # aws, gcp, azure
+    region: "us-east-1"  # Cloud region
+    metric: "cosine"  # cosine, euclidean, dotproduct
+
+# Input Sources Configuration
+input:
+  # JSONL file settings
+  jsonl:
+    input_dir: "data/input"
+    file_pattern: "extracted_events_*.jsonl"
+    skip_invalid: true  # Skip invalid documents instead of failing
+
+  # Event stream settings (for consuming from Stage 2)
+  events:
+    enabled: false  # Set to true to consume events from Stage 2
+    backend: "redis_streams"  # redis_streams, kafka, webhook
+
+    # Redis Streams configuration
+    redis_streams:
+      url: "redis://redis:6379/1"
+      stream_name: "nlp-events"
+      consumer_group: "stage3-embeddings"
+      consumer_name: "consumer-1"
+      block_ms: 5000  # Milliseconds to block waiting for messages
+      count: 10  # Max messages per read
+
+    # Kafka configuration
+    kafka:
+      brokers: "kafka:9092"
+      topic: "nlp-document-events"
+      group_id: "stage3-embeddings"
+      auto_offset_reset: "earliest"  # earliest, latest
+
+    # Webhook configuration
+    webhook:
+      enabled: false
+      endpoint: "/api/v1/webhook/stage2-events"
+      api_key: "${WEBHOOK_API_KEY}"  # Set via environment variable
+
+# Batch Processing Configuration
+batch:
+  # Celery configuration
+  celery:
+    broker_url: "redis://redis:6379/0"
+    result_backend: "redis://redis:6379/0"
+    task_serializer: "json"
+    result_serializer: "json"
+    accept_content: ["json"]
+    timezone: "UTC"
+    enable_utc: true
+
+  # Batch processing settings
+  default_batch_size: 100  # Documents per batch
+  max_batch_size: 1000  # Maximum batch size
+  task_time_limit: 3600  # Task timeout (seconds)
+  worker_prefetch_multiplier: 1  # Tasks prefetched per worker (1 for GPU)
+  worker_max_tasks_per_child: 50  # Restart worker after N tasks
+
+# Output Configuration
+output:
+  # Save embeddings to JSONL (for Stage 4 handover)
+  jsonl:
+    enabled: true
+    output_dir: "data/output"
+    file_pattern: "embedded_documents_{date}.jsonl"
+
+  # Publish events to downstream services
+  events:
+    enabled: false
+    backend: "redis_streams"  # redis_streams, kafka, webhook
+
+    redis_streams:
+      url: "redis://redis:6379/1"
+      stream_name: "embedding-events"
+      max_len: 10000
+      ttl_seconds: 86400  # 24 hours
+
+# API Configuration
+api:
+  host: "0.0.0.0"
+  port: 8000
+  workers: 4  # Number of Uvicorn workers
+  reload: false  # Enable auto-reload in development
+  access_log: true
+
+  # CORS settings
+  cors:
+    enabled: true
+    allow_origins: ["*"]  # Restrict in production
+    allow_methods: ["GET", "POST"]
+    allow_headers: ["*"]
+
+  # Rate limiting
+  rate_limit:
+    enabled: false
+    requests_per_minute: 100
+
+# Monitoring and Logging
+monitoring:
+  # Logging configuration
+  logging:
+    level: "INFO"
+    format: "json"  # json or plain
+    output_dir: "logs"
+    file_name: "embedding_service.log"
+    max_file_size_mb: 50
+    backup_count: 10
+    console_output: true
+
+  # Metrics (for Prometheus/Grafana)
+  metrics:
+    enabled: false
+    port: 9090
+    endpoint: "/metrics"
+
+  # Health checks
+  health_check:
+    enabled: true
+    interval_seconds: 30
+
+# Hardware Optimization
+hardware:
+  # CPU settings
+  cpu:
+    cores: 48  # Available CPU cores
+    worker_threads: 22  # Half of cores for parallel processing
+
+  # Memory settings
+  memory:
+    total_gb: 160
+    max_usage_gb: 140  # Leave buffer for OS/Docker
+
+  # GPU settings
+  gpu:
+    available: true
+    device_id: 0  # CUDA device ID
+    memory_gb: 16  # GPU VRAM
+    compute_capability: "8.6"  # For RTX A4000
+
+# Performance Tuning
+performance:
+  # Index save frequency
+  save_indices_interval_seconds: 3600  # Save indices every hour
+
+  # Batch optimization
+  parallel_embedding: false  # Parallel embedding generation (experimental)
+  prefetch_documents: 5  # Number of documents to prefetch
+
+  # Memory management
+  gc_interval_seconds: 300  # Run garbage collection every 5 minutes
+  clear_cache_on_low_memory: true
