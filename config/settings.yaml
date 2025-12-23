@@ -199,3 +199,25 @@ performance:
   # Memory management
   gc_interval_seconds: 300  # Run garbage collection every 5 minutes
   clear_cache_on_low_memory: true
+
+# Job Lifecycle Management
+job_lifecycle:
+  # Job queue settings
+  enable_job_queue: true  # Enable job queuing and lifecycle management
+  max_concurrent_jobs: 1  # Maximum concurrent batch jobs (GPU limitation)
+  job_ttl_days: 7  # Days to keep completed job metadata in Redis
+
+  # Checkpoint settings
+  enable_checkpoints: true  # Enable checkpoint save/load for resume
+  checkpoint_interval: 10  # Save checkpoint every N documents
+  checkpoint_ttl_days: 7  # Days to keep checkpoint data
+
+  # Resource management
+  enable_resource_management: true  # Enable automatic resource cleanup
+  idle_timeout_seconds: 300  # Enter low-resource mode after 5min idle
+  gpu_memory_threshold_mb: 14000  # GPU memory threshold for cleanup (16GB GPU)
+  enable_idle_mode: true  # Auto-unload models when idle
+
+  # Progressive persistence
+  enable_progressive_persistence: true  # Save documents as they complete
+  persistence_batch_size: 1  # Persist every N documents (1 = immediate)
