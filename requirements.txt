@@ -1,0 +1,147 @@
+# Stage 3 Embedding Generation Service Dependencies
+# ==================================================
+# Python 3.11+
+# Updated: December 2025
+# Hardware: 48-core AMD Threadripper, 160GB RAM, RTX A4000 (16GB VRAM)
+
+# ============================================================================
+# CORE DEEP LEARNING & NLP
+# ============================================================================
+
+# PyTorch with CUDA 12.1 support for RTX A4000
+torch==2.5.1
+torchvision==0.20.1
+torchaudio==2.5.1
+
+# Sentence Transformers for embedding generation (768D embeddings)
+sentence-transformers==3.3.0
+
+# HuggingFace Transformers (for model loading)
+transformers==4.46.0
+
+# Tokenizers (fast tokenization)
+tokenizers==0.20.3
+
+# ============================================================================
+# VECTOR STORAGE & SIMILARITY SEARCH
+# ============================================================================
+
+# FAISS for local vector storage with GPU acceleration
+# Note: faiss-cpu supports GPU when CUDA is available
+faiss-cpu==1.9.0
+
+# Pinecone for cloud vector storage (optional)
+pinecone-client==5.0.1
+
+# NumPy for vector operations
+numpy==2.1.3
+
+# ============================================================================
+# WEB FRAMEWORK & API
+# ============================================================================
+
+# FastAPI for REST API
+fastapi==0.115.5
+
+# Uvicorn ASGI server with standard dependencies
+uvicorn[standard]==0.32.1
+
+# Pydantic for data validation and settings
+pydantic==2.9.2
+pydantic-settings==2.6.1
+
+# Python Multipart for file uploads
+python-multipart==0.0.18
+
+# ============================================================================
+# TASK QUEUE & DISTRIBUTED PROCESSING
+# ============================================================================
+
+# Celery for distributed task processing
+celery==5.4.0
+
+# Redis for Celery broker and result backend
+redis==5.2.0
+
+# Kombu for Celery messaging
+kombu==5.4.2
+
+# ============================================================================
+# EVENT STREAMING (Optional)
+# ============================================================================
+
+# Kafka Python client (optional)
+kafka-python==2.0.2
+
+# ============================================================================
+# DATA PROCESSING & UTILITIES
+# ============================================================================
+
+# PyYAML for configuration
+PyYAML==6.0.2
+
+# Python-dotenv for environment variables
+python-dotenv==1.0.1
+
+# Requests for HTTP client
+requests==2.32.3
+
+# Python-dateutil for date parsing
+python-dateutil==2.9.0.post0
+
+# Click for CLI tools
+click==8.1.7
+
+# ============================================================================
+# LOGGING & MONITORING
+# ============================================================================
+
+# Structlog for structured logging
+structlog==24.4.0
+
+# Python-json-logger for JSON logging
+python-json-logger==3.2.1
+
+# Prometheus client for metrics (optional)
+prometheus-client==0.21.0
+
+# ============================================================================
+# TESTING & DEVELOPMENT
+# ============================================================================
+
+# Pytest for testing
+pytest==8.3.4
+pytest-asyncio==0.24.0
+pytest-cov==6.0.0
+
+# Black for code formatting
+black==24.10.0
+
+# Flake8 for linting
+flake8==7.1.1
+
+# MyPy for type checking
+mypy==1.13.0
+
+# ============================================================================
+# OPTIONAL DEPENDENCIES
+# ============================================================================
+
+# Pandas for data manipulation (optional)
+pandas==2.2.3
+
+# Matplotlib for visualization (optional)
+matplotlib==3.9.3
+
+# Jupyter for notebooks (optional)
+jupyter==1.1.1
+
+# ============================================================================
+# SYSTEM DEPENDENCIES
+# ============================================================================
+
+# psutil for system monitoring
+psutil==6.1.0
+
+# GPUtil for GPU monitoring
+gputil==1.4.0
