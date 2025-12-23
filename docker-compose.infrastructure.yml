@@ -1,0 +1,176 @@
+version: '3.9'
+
+# =============================================================================
+# STAGE 3: EMBEDDINGS - INFRASTRUCTURE INTEGRATION
+# =============================================================================
+# Connects Stage 3 Embedding Service to centralized infrastructure
+# Usage: docker compose -f docker-compose.yml -f docker-compose.infrastructure.yml up -d
+# =============================================================================
+
+networks:
+  storytelling:
+    external: true
+    name: storytelling
+
+services:
+  # ===========================================================================
+  # ORCHESTRATOR SERVICE
+  # ===========================================================================
+  orchestrator:
+    container_name: embeddings-orchestrator
+    networks:
+      - storytelling
+    depends_on: []  # Remove local redis dependency
+    environment:
+      # -------------------------------------------------------------------------
+      # INFRASTRUCTURE SERVICES
+      # -------------------------------------------------------------------------
+      # Redis Broker (Celery tasks)
+      - REDIS_HOST=redis-broker
+      - REDIS_PORT=6379
+      - REDIS_DB=4  # Stage 3 Celery DB: (3-1)*2 = 4
+
+      # Redis Cache (Application data)
+      - REDIS_CACHE_HOST=redis-cache
+      - REDIS_CACHE_PORT=6379
+      - REDIS_CACHE_DB=5  # Stage 3 Cache DB: (3-1)*2+1 = 5
+
+      # PostgreSQL
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_DB=stage3_embeddings
+      - POSTGRES_USER=stage3_user
+      - POSTGRES_PASSWORD=${STAGE3_POSTGRES_PASSWORD:-stage3_secure_password}
+
+      # Elasticsearch (optional, for metadata search)
+      - ELASTICSEARCH_URL=http://elasticsearch:9200
+
+      # -------------------------------------------------------------------------
+      # CELERY CONFIGURATION
+      # -------------------------------------------------------------------------
+      - CELERY_BROKER_URL=redis://redis-broker:6379/4
+      - CELERY_RESULT_BACKEND=redis://redis-cache:6379/5
+
+      # -------------------------------------------------------------------------
+      # OBSERVABILITY (OpenTelemetry)
+      # -------------------------------------------------------------------------
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://tempo:4317
+      - OTEL_SERVICE_NAME=stage3-embeddings-orchestrator
+
+    labels:
+      # Required for Prometheus service discovery
+      - "stage=3"
+      - "service=orchestrator"
+      - "com.docker.compose.project=stage3-embeddings"
+
+    # CRITICAL: Remove port mappings - Traefik handles routing
+    ports: []
+
+  # ===========================================================================
+  # CELERY WORKER
+  # ===========================================================================
+  celery-worker:
+    container_name: embeddings-celery-worker
+    networks:
+      - storytelling
+    depends_on: []  # Remove local redis dependency
+    environment:
+      # Celery configuration
+      - CELERY_BROKER_URL=redis://redis-broker:6379/4
+      - CELERY_RESULT_BACKEND=redis://redis-cache:6379/5
+
+      # Infrastructure services
+      - REDIS_HOST=redis-broker
+      - REDIS_PORT=6379
+      - REDIS_DB=4
+      - REDIS_CACHE_HOST=redis-cache
+      - REDIS_CACHE_PORT=6379
+      - REDIS_CACHE_DB=5
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_DB=stage3_embeddings
+      - POSTGRES_USER=stage3_user
+      - POSTGRES_PASSWORD=${STAGE3_POSTGRES_PASSWORD:-stage3_secure_password}
+      - ELASTICSEARCH_URL=http://elasticsearch:9200
+
+      # Observability
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://tempo:4317
+      - OTEL_SERVICE_NAME=stage3-embeddings-celery-worker
+
+    labels:
+      - "stage=3"
+      - "service=celery-worker"
+      - "com.docker.compose.project=stage3-embeddings"
+
+    # Resource limits (adjusted for infrastructure constraints)
+    deploy:
+      resources:
+        limits:
+          cpus: '4'
+          memory: 8G
+        reservations:
+          cpus: '2'
+          memory: 4G
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  # ===========================================================================
+  # CELERY BEAT
+  # ===========================================================================
+  celery-beat:
+    container_name: embeddings-celery-beat
+    networks:
+      - storytelling
+    depends_on: []  # Remove local redis dependency
+    environment:
+      - CELERY_BROKER_URL=redis://redis-broker:6379/4
+      - CELERY_RESULT_BACKEND=redis://redis-cache:6379/5
+      - REDIS_HOST=redis-broker
+      - REDIS_CACHE_HOST=redis-cache
+
+      # Observability
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://tempo:4317
+      - OTEL_SERVICE_NAME=stage3-embeddings-celery-beat
+
+    labels:
+      - "stage=3"
+      - "service=celery-beat"
+      - "com.docker.compose.project=stage3-embeddings"
+
+  # ===========================================================================
+  # FLOWER (Monitoring)
+  # ===========================================================================
+  flower:
+    container_name: embeddings-flower
+    networks:
+      - storytelling
+    depends_on: []  # Remove local redis dependency
+    environment:
+      - CELERY_BROKER_URL=redis://redis-broker:6379/4
+      - CELERY_RESULT_BACKEND=redis://redis-cache:6379/5
+
+    labels:
+      - "stage=3"
+      - "service=flower"
+      - "com.docker.compose.project=stage3-embeddings"
+
+    # Remove port mapping - access via Traefik if needed
+    ports: []
+
+  # ===========================================================================
+  # LOCAL REDIS (Minimal placeholder for depends_on compatibility)
+  # ===========================================================================
+  # Minimal Redis service to satisfy depends_on health checks
+  # Services will actually connect to infrastructure redis-broker/redis-cache via env vars
+  redis:
+    image: redis:7.4-alpine
+    command: redis-server --maxmemory 64mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 1s
+      retries: 3
+    # This minimal Redis won't be used by services (they use infrastructure Redis via env vars)
+    # but it needs to exist to satisfy depends_on constraints from base docker-compose.yml
