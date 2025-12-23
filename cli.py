@@ -1,0 +1,360 @@
+#!/usr/bin/env python3
+"""
+Stage 3 Embedding Service - Command Line Interface
+
+Provides CLI for interacting with the embedding service locally or remotely.
+Can be used with docker exec or directly.
+
+Usage:
+    # Local
+    python cli.py embed-file data/extracted_events_2025-12-15.jsonl
+
+    # Remote (docker exec)
+    docker exec embedding-orchestrator python cli.py embed-file data/input.jsonl
+
+    # Check health
+    docker exec embedding-orchestrator python cli.py health
+
+    # Get statistics
+    docker exec embedding-orchestrator python cli.py stats
+"""
+
+import sys
+import json
+import click
+import requests
+from pathlib import Path
+from typing import Optional
+import time
+
+
+# Service endpoints (updated to avoid Stage 2 port conflicts)
+API_BASE_URL = "http://localhost:8100"
+
+
+@click.group()
+@click.option('--api-url', default=API_BASE_URL, help='API base URL')
+@click.pass_context
+def cli(ctx, api_url):
+    """Stage 3 Embedding Service CLI"""
+    ctx.ensure_object(dict)
+    ctx.obj['API_URL'] = api_url
+
+
+@cli.command()
+@click.pass_context
+def health(ctx):
+    """Check service health"""
+    api_url = ctx.obj['API_URL']
+
+    click.echo("Checking service health...")
+
+    try:
+        response = requests.get(f"{api_url}/health", timeout=10)
+
+        if response.status_code == 200:
+            data = response.json()
+            click.echo(click.style("✓ Service is HEALTHY", fg='green', bold=True))
+            click.echo("\nService Details:")
+            click.echo(f"  Status: {data.get('status')}")
+            click.echo(f"  Timestamp: {data.get('timestamp')}")
+
+            # Embedding model info
+            model_info = data.get('embedding_model', {})
+            click.echo("\nEmbedding Model:")
+            click.echo(f"  Model: {model_info.get('model_name')}")
+            click.echo(f"  Dimension: {model_info.get('embedding_dimension')}")
+            click.echo(f"  Device: {model_info.get('device')}")
+
+            # Storage backends
+            backends = data.get('storage_backends', {})
+            click.echo("\nStorage Backends:")
+            for name, status in backends.items():
+                status_icon = "✓" if status.get('status') == 'healthy' else "✗"
+                click.echo(f"  {status_icon} {name}: {status.get('status')}")
+
+            return 0
+        else:
+            click.echo(click.style(f"✗ Service unhealthy: {response.status_code}", fg='red'))
+            return 1
+
+    except requests.exceptions.ConnectionError:
+        click.echo(click.style("✗ Cannot connect to service", fg='red'))
+        click.echo(f"   API URL: {api_url}")
+        return 1
+    except Exception as e:
+        click.echo(click.style(f"✗ Error: {e}", fg='red'))
+        return 1
+
+
+@cli.command()
+@click.pass_context
+def stats(ctx):
+    """Get service statistics"""
+    api_url = ctx.obj['API_URL']
+
+    click.echo("Fetching statistics...")
+
+    try:
+        response = requests.get(f"{api_url}/statistics", timeout=10)
+
+        if response.status_code == 200:
+            data = response.json()
+
+            click.echo(click.style("\nService Statistics", fg='cyan', bold=True))
+            click.echo(f"Timestamp: {data.get('timestamp')}")
+            click.echo(f"Primary Backend: {data.get('primary_backend')}")
+
+            backends = data.get('backends', {})
+            for backend_name, backend_data in backends.items():
+                click.echo(f"\n{backend_name.upper()} Backend:")
+                click.echo(f"  Total Vectors: {backend_data.get('total_vectors', 0):,}")
+
+                indices = backend_data.get('indices', [])
+                if indices:
+                    click.echo("  Indices:")
+                    for idx in indices:
+                        click.echo(f"    • {idx['name']}: {idx['total_vectors']:,} vectors ({idx['dimension']}D)")
+
+            return 0
+        else:
+            click.echo(click.style(f"✗ Failed to get stats: {response.status_code}", fg='red'))
+            return 1
+
+    except Exception as e:
+        click.echo(click.style(f"✗ Error: {e}", fg='red'))
+        return 1
+
+
+@cli.command()
+@click.argument('file_path', type=click.Path(exists=True))
+@click.option('--embedding-types', default='document,event,entity', help='Comma-separated embedding types')
+@click.option('--batch-size', default=100, help='Batch size for processing')
+@click.pass_context
+def embed_file(ctx, file_path, embedding_types, batch_size):
+    """
+    Embed documents from JSONL file
+
+    FILE_PATH: Path to JSONL file with ProcessedDocument objects
+    """
+    api_url = ctx.obj['API_URL']
+    file_path = Path(file_path)
+
+    click.echo(f"Processing file: {file_path}")
+    click.echo(f"Embedding types: {embedding_types}")
+    click.echo(f"Batch size: {batch_size}")
+
+    # Read and parse JSONL file
+    documents = []
+    click.echo("\nReading JSONL file...")
+
+    try:
+        with open(file_path, 'r') as f:
+            for line_num, line in enumerate(f, 1):
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    doc = json.loads(line)
+                    documents.append(doc)
+                except json.JSONDecodeError as e:
+                    click.echo(click.style(f"  Warning: Invalid JSON at line {line_num}", fg='yellow'))
+
+        click.echo(click.style(f"✓ Loaded {len(documents)} documents", fg='green'))
+
+    except Exception as e:
+        click.echo(click.style(f"✗ Error reading file: {e}", fg='red'))
+        return 1
+
+    if not documents:
+        click.echo(click.style("✗ No valid documents found", fg='red'))
+        return 1
+
+    # Submit batch job
+    click.echo("\nSubmitting batch job...")
+
+    embedding_type_list = [t.strip() for t in embedding_types.split(',')]
+
+    payload = {
+        "documents": documents,
+        "embedding_types": embedding_type_list
+    }
+
+    try:
+        response = requests.post(
+            f"{api_url}/api/v1/submit-batch",
+            json=payload,
+            timeout=30
+        )
+
+        if response.status_code == 200:
+            data = response.json()
+            task_id = data.get('task_id')
+
+            click.echo(click.style(f"✓ Batch job submitted", fg='green'))
+            click.echo(f"  Task ID: {task_id}")
+            click.echo(f"  Total documents: {data.get('total_documents')}")
+
+            # Monitor progress
+            click.echo("\nMonitoring progress...")
+            with click.progressbar(length=len(documents), label='Processing') as bar:
+                last_processed = 0
+                while True:
+                    time.sleep(2)
+
+                    # Note: Progress tracking would require additional API endpoint
+                    # For now, we'll just show the submission was successful
+                    bar.update(len(documents) - last_processed)
+                    break
+
+            click.echo(click.style("\n✓ Batch processing started", fg='green'))
+            click.echo("\nCheck logs with: docker logs embedding-celery-worker -f")
+            return 0
+
+        else:
+            click.echo(click.style(f"✗ Failed to submit batch: {response.status_code}", fg='red'))
+            click.echo(response.text)
+            return 1
+
+    except Exception as e:
+        click.echo(click.style(f"✗ Error submitting batch: {e}", fg='red'))
+        return 1
+
+
+@cli.command()
+@click.argument('document_file', type=click.Path(exists=True))
+@click.pass_context
+def embed_single(ctx, document_file):
+    """
+    Embed a single document from JSON file
+
+    DOCUMENT_FILE: Path to JSON file with ProcessedDocument
+    """
+    api_url = ctx.obj['API_URL']
+
+    click.echo(f"Processing document: {document_file}")
+
+    try:
+        with open(document_file, 'r') as f:
+            document = json.load(f)
+
+        payload = {
+            "document": document,
+            "embedding_types": ["document", "event", "entity"]
+        }
+
+        click.echo("Sending request...")
+        response = requests.post(
+            f"{api_url}/api/v1/embed-document",
+            json=payload,
+            timeout=60
+        )
+
+        if response.status_code == 200:
+            data = response.json()
+
+            click.echo(click.style("\n✓ Embedding completed", fg='green'))
+            click.echo(f"  Document ID: {data.get('document_id')}")
+            click.echo(f"  Processing time: {data.get('processing_time_ms'):.2f}ms")
+            click.echo(f"  Total vectors: {data.get('total_vectors')}")
+
+            storage_results = data.get('storage_results', {})
+            click.echo("\n  Storage Results:")
+            for backend, results in storage_results.items():
+                click.echo(f"    {backend}:")
+                for emb_type, result in results.items():
+                    status_icon = "✓" if result.get('success') else "✗"
+                    click.echo(f"      {status_icon} {emb_type}: {result.get('inserted', 0)} vectors")
+
+            return 0
+        else:
+            click.echo(click.style(f"✗ Failed: {response.status_code}", fg='red'))
+            click.echo(response.text)
+            return 1
+
+    except Exception as e:
+        click.echo(click.style(f"✗ Error: {e}", fg='red'))
+        return 1
+
+
+@cli.command()
+@click.argument('query_text')
+@click.option('--embedding-type', default='event', help='Type of embedding to search')
+@click.option('--top-k', default=10, help='Number of results')
+@click.pass_context
+def search(ctx, query_text, embedding_type, top_k):
+    """
+    Search for similar embeddings
+
+    QUERY_TEXT: Text to search for
+    """
+    api_url = ctx.obj['API_URL']
+
+    click.echo(f"Searching for: {query_text}")
+    click.echo(f"Type: {embedding_type}")
+    click.echo(f"Top K: {top_k}")
+
+    # First, we need to embed the query text
+    # This is a simplified version - in production, you'd call an embed endpoint
+    click.echo(click.style("\nNote: Search requires query embedding", fg='yellow'))
+    click.echo("This is a placeholder - implement query embedding endpoint for full functionality")
+
+    return 0
+
+
+@cli.command()
+@click.pass_context
+def save_indices(ctx):
+    """Save all vector indices to disk"""
+    api_url = ctx.obj['API_URL']
+
+    click.echo("Saving indices...")
+
+    try:
+        response = requests.post(f"{api_url}/api/v1/save-indices", timeout=60)
+
+        if response.status_code == 200:
+            click.echo(click.style("✓ Indices saved successfully", fg='green'))
+            return 0
+        else:
+            click.echo(click.style(f"✗ Failed to save indices", fg='red'))
+            return 1
+
+    except Exception as e:
+        click.echo(click.style(f"✗ Error: {e}", fg='red'))
+        return 1
+
+
+@cli.command()
+@click.pass_context
+def load_indices(ctx):
+    """Load vector indices from disk"""
+    api_url = ctx.obj['API_URL']
+
+    click.echo("Loading indices...")
+
+    try:
+        response = requests.post(f"{api_url}/api/v1/load-indices", timeout=60)
+
+        if response.status_code == 200:
+            click.echo(click.style("✓ Indices loaded successfully", fg='green'))
+            return 0
+        else:
+            click.echo(click.style(f"✗ Failed to load indices", fg='red'))
+            return 1
+
+    except Exception as e:
+        click.echo(click.style(f"✗ Error: {e}", fg='red'))
+        return 1
+
+
+@cli.command()
+def version():
+    """Show version information"""
+    click.echo("Stage 3 Embedding Service CLI")
+    click.echo("Version: 1.0.0")
+    click.echo("Python: " + sys.version.split()[0])
+
+
+if __name__ == '__main__':
+    sys.exit(cli(obj={}))
