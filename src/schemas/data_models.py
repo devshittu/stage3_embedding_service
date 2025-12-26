@@ -452,6 +452,8 @@ class JobListResponse(BaseModel):
 class ResourceStatsResponse(BaseModel):
     """Response for resource utilization stats."""
 
+    model_config = {"protected_namespaces": ()}
+
     timestamp: str
     is_idle: bool
     model_loaded: bool
