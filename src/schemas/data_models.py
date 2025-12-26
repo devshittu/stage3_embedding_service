@@ -369,3 +369,100 @@ class VectorSearchResponse(BaseModel):
     results: List[VectorSearchResult]
     search_time_ms: float
     total_results: int
+
+
+# ============================================================================
+# JOB LIFECYCLE MANAGEMENT MODELS
+# ============================================================================
+
+
+class BatchJobRequest(BaseModel):
+    """Request to start a new batch embedding job."""
+
+    documents: List[Dict[str, Any]] = Field(
+        ..., description="List of ProcessedDocument objects to embed"
+    )
+    embedding_types: List[str] = Field(
+        default=["document", "event", "entity"],
+        description="Types of embeddings to generate"
+    )
+    job_id: Optional[str] = Field(
+        None, description="Optional custom job ID (auto-generated if not provided)"
+    )
+    priority: int = Field(
+        default=0, description="Job priority (higher = processed first)"
+    )
+
+
+class BatchJobResponse(BaseModel):
+    """Response after submitting a batch job."""
+
+    job_id: str
+    status: str
+    total_documents: int
+    embedding_types: List[str]
+    created_at: str
+    message: str = Field(default="Job queued successfully")
+
+
+class JobStatusResponse(BaseModel):
+    """Response for job status query."""
+
+    job_id: str
+    status: str  # queued, running, paused, completed, failed, canceled
+    total_documents: int
+    processed_documents: int
+    failed_documents: int
+    progress_percent: float
+    created_at: str
+    started_at: Optional[str] = None
+    completed_at: Optional[str] = None
+    paused_at: Optional[str] = None
+    embedding_types: List[str] = Field(default_factory=list)
+    error_message: Optional[str] = None
+    celery_task_id: Optional[str] = None
+
+
+class JobActionRequest(BaseModel):
+    """Request to perform action on a job."""
+
+    action: str = Field(
+        ..., description="Action to perform: pause, resume, cancel"
+    )
+
+
+class JobActionResponse(BaseModel):
+    """Response after job action."""
+
+    job_id: str
+    action: str
+    success: bool
+    message: str
+    new_status: Optional[str] = None
+
+
+class JobListResponse(BaseModel):
+    """Response for listing jobs."""
+
+    jobs: List[JobStatusResponse]
+    total: int
+    status_filter: Optional[str] = None
+
+
+class ResourceStatsResponse(BaseModel):
+    """Response for resource utilization stats."""
+
+    timestamp: str
+    is_idle: bool
+    model_loaded: bool
+    cpu_percent: Optional[float] = None
+    cpu_count: Optional[int] = None
+    ram_total_gb: Optional[float] = None
+    ram_used_gb: Optional[float] = None
+    ram_percent: Optional[float] = None
+    gpu_available: bool = False
+    gpu_count: Optional[int] = None
+    gpu_utilization_percent: Optional[float] = None
+    gpu_temperature_c: Optional[float] = None
+    gpu_memory_total_mb: Optional[float] = None
+    gpu_memory_used_mb: Optional[float] = None
