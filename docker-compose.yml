@@ -34,6 +34,7 @@ services:
       - ./data:/app/data
       - ./logs:/app/logs
       - ./config:/app/config
+      - ./src:/app/src  # Mount source code for hot reloading
       - model-cache:/root/.cache/huggingface
     environment:
       - PYTHONPATH=/app
@@ -49,7 +50,7 @@ services:
       python -m uvicorn src.api.orchestrator:app
       --host 0.0.0.0
       --port 8000
-      --workers 4
+      --reload
       --log-level info
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -81,6 +82,7 @@ services:
       - ./data:/app/data
       - ./logs:/app/logs
       - ./config:/app/config
+      - ./src:/app/src  # Mount source code for hot reloading
       - model-cache:/root/.cache/huggingface
     environment:
       - PYTHONPATH=/app
