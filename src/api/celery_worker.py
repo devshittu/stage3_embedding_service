@@ -319,6 +319,66 @@ def embed_from_jsonl_task(self, jsonl_path: str) -> Dict[str, Any]:
         raise
 
 
+def _get_job_manager():
+    """Get job manager instance with lazy initialization for worker processes."""
+    global job_manager
+    if job_manager is None:
+        redis_url = os.getenv("CELERY_BROKER_URL") or os.getenv("REDIS_URL", "redis://redis:6379/0")
+        redis_client = redis.from_url(redis_url, decode_responses=True)
+        job_manager = JobManager(redis_client)
+        logger.info("Lazy initialized job_manager in worker process")
+    return job_manager
+
+
+def _get_resource_manager():
+    """Get resource manager instance with lazy initialization for worker processes."""
+    global resource_manager
+    if resource_manager is None:
+        resource_manager = get_resource_manager(
+            idle_timeout_seconds=300,
+            gpu_memory_threshold_mb=14000,
+            enable_idle_mode=True
+        )
+        logger.info("Lazy initialized resource_manager in worker process")
+    return resource_manager
+
+
+def _get_embedding_generator():
+    """Get embedding generator instance with lazy initialization for worker processes."""
+    global embedding_generator
+    if embedding_generator is None:
+        logger.info("Lazy initializing embedding generator in worker process...")
+        embedding_generator = EmbeddingGenerator(
+            model_name="sentence-transformers/all-mpnet-base-v2",
+            device="cuda",
+            batch_size=32,
+            normalize_embeddings=True,
+        )
+        logger.info("Lazy initialized embedding_generator in worker process")
+    return embedding_generator
+
+
+def _get_storage_manager():
+    """Get storage manager instance with lazy initialization for worker processes."""
+    global storage_manager
+    if storage_manager is None:
+        logger.info("Lazy initializing storage manager in worker process...")
+        config = {
+            "enabled_backends": ["faiss"],
+            "primary_backend": "faiss",
+            "faiss": {
+                "storage_dir": "data/vector_indices",
+                "use_gpu": True,
+                "index_type": "flat",
+                "nlist": 100,
+            },
+        }
+        storage_manager = VectorStorageManager(config)
+        storage_manager.load_all_indices()
+        logger.info("Lazy initialized storage_manager in worker process")
+    return storage_manager
+
+
 @celery_app.task(base=EmbeddingTask, bind=True, name="tasks.embed_batch_lifecycle")
 def embed_batch_lifecycle_task(
     self,
@@ -348,15 +408,21 @@ def embed_batch_lifecycle_task(
 
     logger.info(f"Job {job_id}: Starting lifecycle-managed batch with {len(documents_data)} documents")
 
+    # Get all managers with lazy initialization (for worker child processes)
+    jm = _get_job_manager()
+    rm = _get_resource_manager()
+    eg = _get_embedding_generator()
+    sm = _get_storage_manager()
+
     # Mark job as running
-    job_manager.start_job(job_id, self.request.id)
+    jm.start_job(job_id, self.request.id)
 
     # Record activity for resource manager
-    resource_manager.record_activity()
+    rm.record_activity()
 
     # Load checkpoint if resuming
-    checkpoint = job_manager.load_checkpoint(job_id)
-    processed_doc_ids = job_manager.get_processed_documents(job_id) if checkpoint else set()
+    checkpoint = jm.load_checkpoint(job_id)
+    processed_doc_ids = jm.get_processed_documents(job_id) if checkpoint else set()
 
     results = {
         "job_id": job_id,
@@ -374,7 +440,7 @@ def embed_batch_lifecycle_task(
     try:
         for idx, doc_data in enumerate(documents_data, 1):
             # Check if job was canceled or paused
-            job_metadata = job_manager.get_job(job_id)
+            job_metadata = jm.get_job(job_id)
             if not job_metadata or job_metadata.status == JobStatus.CANCELED:
                 logger.warning(f"Job {job_id}: Canceled, stopping processing")
                 results["canceled"] = True
@@ -382,7 +448,7 @@ def embed_batch_lifecycle_task(
 
             if job_metadata.status == JobStatus.PAUSED:
                 logger.info(f"Job {job_id}: Paused, saving checkpoint")
-                job_manager.save_checkpoint(job_id, {
+                jm.save_checkpoint(job_id, {
                     "last_processed_index": idx - 1,
                     "timestamp": datetime.utcnow().isoformat()
                 })
@@ -412,23 +478,23 @@ def embed_batch_lifecycle_task(
                 )
 
                 # Generate embeddings with resource management
-                embedded_doc = embedding_generator.generate_all_embeddings(doc)
+                embedded_doc = eg.generate_all_embeddings(doc)
 
                 # Progressive persistence: save immediately
-                storage_results = storage_manager.store_embedded_document(embedded_doc)
+                storage_results = sm.store_embedded_document(embedded_doc)
 
                 # Mark as processed in job manager
-                job_manager.mark_document_processed(job_id, doc.document_id, success=True)
+                jm.mark_document_processed(job_id, doc.document_id, success=True)
 
                 results["successful"] += 1
                 results["total_vectors"] += embedded_doc.embedding_metadata.get("total_vectors", 0)
 
                 # Record activity to prevent idle mode
-                resource_manager.record_activity()
+                rm.record_activity()
 
                 # Check GPU memory periodically
                 if idx % 10 == 0:
-                    resource_manager.check_gpu_memory()
+                    rm.check_gpu_memory()
 
                 logger.info(
                     f"Job {job_id}: Processed {idx}/{len(documents_data)} - {doc.document_id}"
@@ -442,7 +508,7 @@ def embed_batch_lifecycle_task(
                 )
 
                 # Mark as failed in job manager
-                job_manager.mark_document_processed(job_id, doc_id, success=False)
+                jm.mark_document_processed(job_id, doc_id, success=False)
 
                 logger.error(
                     f"Job {job_id}: Failed to process document {idx}/{len(documents_data)}: {e}"
@@ -451,10 +517,10 @@ def embed_batch_lifecycle_task(
         results["processing_time_ms"] = (time.time() - start_time) * 1000
 
         # Mark job as complete if not paused/canceled
-        job_metadata = job_manager.get_job(job_id)
+        job_metadata = jm.get_job(job_id)
         if job_metadata and job_metadata.status == JobStatus.RUNNING:
             success = results["failed"] == 0
-            job_manager.complete_job(job_id, success=success)
+            jm.complete_job(job_id, success=success)
 
         logger.info(
             f"Job {job_id}: Complete - {results['successful']} successful, "
@@ -466,18 +532,18 @@ def embed_batch_lifecycle_task(
     except (SoftTimeLimitExceeded, Terminated) as e:
         # Task was terminated, save checkpoint
         logger.warning(f"Job {job_id}: Task terminated, saving checkpoint")
-        job_manager.save_checkpoint(job_id, {
+        jm.save_checkpoint(job_id, {
             "last_processed_index": idx - 1,
             "timestamp": datetime.utcnow().isoformat(),
             "reason": "task_terminated"
         })
-        job_manager.pause_job(job_id)
+        jm.pause_job(job_id)
         raise
 
     finally:
         # Cleanup resources after batch
         logger.info(f"Job {job_id}: Cleaning up resources")
-        resource_manager.check_gpu_memory()
+        rm.check_gpu_memory()
 
 
 @celery_app.task(name="tasks.save_indices")
