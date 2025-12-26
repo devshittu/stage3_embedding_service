@@ -10,7 +10,8 @@ Usage:
     python cli.py embed-file data/extracted_events_2025-12-15.jsonl
 
     # Remote (docker exec)
-    docker exec embedding-orchestrator python cli.py embed-file data/input.jsonl
+    docker exec embedding-orchestrator python cli.py embed-file \
+        data/input.jsonl
 
     # Check health
     docker exec embedding-orchestrator python cli.py health
@@ -21,11 +22,10 @@ Usage:
 
 import sys
 import json
+import time
 import click
 import requests
 from pathlib import Path
-from typing import Optional
-import time
 
 
 # Service endpoints (updated to avoid Stage 2 port conflicts)
@@ -54,7 +54,9 @@ def health(ctx):
 
         if response.status_code == 200:
             data = response.json()
-            click.echo(click.style("✓ Service is HEALTHY", fg='green', bold=True))
+            click.echo(
+                click.style("✓ Service is HEALTHY", fg='green', bold=True)
+            )
             click.echo("\nService Details:")
             click.echo(f"  Status: {data.get('status')}")
             click.echo(f"  Timestamp: {data.get('timestamp')}")
@@ -63,27 +65,36 @@ def health(ctx):
             model_info = data.get('embedding_model', {})
             click.echo("\nEmbedding Model:")
             click.echo(f"  Model: {model_info.get('model_name')}")
-            click.echo(f"  Dimension: {model_info.get('embedding_dimension')}")
+            dim = model_info.get('embedding_dimension')
+            click.echo(f"  Dimension: {dim}")
             click.echo(f"  Device: {model_info.get('device')}")
 
             # Storage backends
             backends = data.get('storage_backends', {})
             click.echo("\nStorage Backends:")
             for name, status in backends.items():
-                status_icon = "✓" if status.get('status') == 'healthy' else "✗"
-                click.echo(f"  {status_icon} {name}: {status.get('status')}")
+                is_healthy = status.get('status') == 'healthy'
+                status_icon = "✓" if is_healthy else "✗"
+                click.echo(
+                    f"  {status_icon} {name}: {status.get('status')}"
+                )
 
             return 0
         else:
-            click.echo(click.style(f"✗ Service unhealthy: {response.status_code}", fg='red'))
+            click.echo(
+                click.style(
+                    f"✗ Service unhealthy: {response.status_code}",
+                    fg='red'
+                )
+            )
             return 1
 
     except requests.exceptions.ConnectionError:
         click.echo(click.style("✗ Cannot connect to service", fg='red'))
         click.echo(f"   API URL: {api_url}")
         return 1
-    except Exception as e:
-        click.echo(click.style(f"✗ Error: {e}", fg='red'))
+    except Exception:
+        click.echo(click.style("✗ Error occurred", fg='red'))
         return 1
 
 
@@ -114,11 +125,21 @@ def stats(ctx):
                 if indices:
                     click.echo("  Indices:")
                     for idx in indices:
-                        click.echo(f"    • {idx['name']}: {idx['total_vectors']:,} vectors ({idx['dimension']}D)")
+                        vectors = idx['total_vectors']
+                        dim = idx['dimension']
+                        click.echo(
+                            f"    • {idx['name']}: {vectors:,} "
+                            f"vectors ({dim}D)"
+                        )
 
             return 0
         else:
-            click.echo(click.style(f"✗ Failed to get stats: {response.status_code}", fg='red'))
+            click.echo(
+                click.style(
+                    f"✗ Failed to get stats: {response.status_code}",
+                    fg='red'
+                )
+            )
             return 1
 
     except Exception as e:
@@ -295,9 +316,14 @@ def search(ctx, query_text, embedding_type, top_k):
     click.echo(f"Top K: {top_k}")
 
     # First, we need to embed the query text
-    # This is a simplified version - in production, you'd call an embed endpoint
-    click.echo(click.style("\nNote: Search requires query embedding", fg='yellow'))
-    click.echo("This is a placeholder - implement query embedding endpoint for full functionality")
+    # This is a simplified version - in production, call an embed endpoint
+    click.echo(
+        click.style("\nNote: Search requires query embedding", fg='yellow')
+    )
+    click.echo(
+        "This is a placeholder - implement query embedding "
+        "endpoint for full functionality"
+    )
 
     return 0
 
@@ -369,7 +395,10 @@ def job_status(ctx, job_id):
 
             click.echo(click.style(f"\nJob: {job_id}", fg='cyan', bold=True))
             click.echo(f"Status: {data['status']}")
-            click.echo(f"Progress: {data['progress_percent']:.1f}% ({data['processed_documents']}/{data['total_documents']})")
+            processed = data['processed_documents']
+            total = data['total_documents']
+            progress = data['progress_percent']
+            click.echo(f"Progress: {progress:.1f}% ({processed}/{total})")
             click.echo(f"Failed: {data['failed_documents']}")
             click.echo(f"Created: {data['created_at']}")
 
@@ -387,7 +416,12 @@ def job_status(ctx, job_id):
             click.echo(click.style(f"✗ Job {job_id} not found", fg='red'))
             return 1
         else:
-            click.echo(click.style(f"✗ Failed to get status: {response.status_code}", fg='red'))
+            click.echo(
+                click.style(
+                    f"✗ Failed to get status: {response.status_code}",
+                    fg='red'
+                )
+            )
             return 1
 
     except Exception as e:
@@ -479,13 +513,22 @@ def list_jobs(ctx, status, limit):
                 }.get(job['status'], 'white')
 
                 click.echo(f"\n  Job: {job['job_id']}")
-                click.echo(f"  Status: " + click.style(job['status'], fg=status_color))
-                click.echo(f"  Progress: {job['progress_percent']:.1f}% ({job['processed_documents']}/{job['total_documents']})")
+                status_text = click.style(job['status'], fg=status_color)
+                click.echo(f"  Status: {status_text}")
+                processed = job['processed_documents']
+                total = job['total_documents']
+                progress = job['progress_percent']
+                click.echo(f"  Progress: {progress:.1f}% ({processed}/{total})")
                 click.echo(f"  Created: {job['created_at']}")
 
             return 0
         else:
-            click.echo(click.style(f"✗ Failed to list jobs: {response.status_code}", fg='red'))
+            click.echo(
+                click.style(
+                    f"✗ Failed to list jobs: {response.status_code}",
+                    fg='red'
+                )
+            )
             return 1
 
     except Exception as e:
@@ -524,16 +567,25 @@ def resources(ctx):
             if data.get('gpu_available'):
                 click.echo("\nGPU:")
                 click.echo(f"  Count: {data.get('gpu_count', 0)}")
-                click.echo(f"  Utilization: {data.get('gpu_utilization_percent', 0):.1f}%")
-                click.echo(f"  Temperature: {data.get('gpu_temperature_c', 0):.1f}°C")
-                click.echo(f"  Memory Total: {data.get('gpu_memory_total_mb', 0):.0f} MB")
-                click.echo(f"  Memory Used: {data.get('gpu_memory_used_mb', 0):.0f} MB")
+                util = data.get('gpu_utilization_percent', 0)
+                temp = data.get('gpu_temperature_c', 0)
+                mem_total = data.get('gpu_memory_total_mb', 0)
+                mem_used = data.get('gpu_memory_used_mb', 0)
+                click.echo(f"  Utilization: {util:.1f}%")
+                click.echo(f"  Temperature: {temp:.1f}°C")
+                click.echo(f"  Memory Total: {mem_total:.0f} MB")
+                click.echo(f"  Memory Used: {mem_used:.0f} MB")
             else:
                 click.echo("\nGPU: Not available")
 
             return 0
         else:
-            click.echo(click.style(f"✗ Failed to get stats: {response.status_code}", fg='red'))
+            click.echo(
+                click.style(
+                    f"✗ Failed to get stats: {response.status_code}",
+                    fg='red'
+                )
+            )
             return 1
 
     except Exception as e:
