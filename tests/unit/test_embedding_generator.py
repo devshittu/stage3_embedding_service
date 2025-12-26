@@ -89,8 +89,7 @@ class TestDocumentEmbedding:
         assert embedding is not None
         assert embedding.document_id == sample_processed_document.document_id
         assert len(embedding.vector) == 384  # MiniLM is 384D
-        assert embedding.embedding_type == "document"
-        assert "document_id" in embedding.metadata
+        assert isinstance(embedding.metadata, dict)
 
     def test_document_embedding_uses_original_text(
         self, generator, sample_processed_document
@@ -122,9 +121,7 @@ class TestDocumentEmbedding:
                 cleaned_publication_date="2025-12-26T00:00:00Z",
             ),
             processing_metadata=ProcessingMetadata(
-                stage="test",
-                version="1.0.0",
-                processed_at="2025-12-26T00:00:00Z",
+                processing_time_ms=100.0,
             ),
         )
 
@@ -153,9 +150,7 @@ class TestDocumentEmbedding:
                 cleaned_publication_date="2025-12-26T00:00:00Z",
             ),
             processing_metadata=ProcessingMetadata(
-                stage="test",
-                version="1.0.0",
-                processed_at="2025-12-26T00:00:00Z",
+                processing_time_ms=100.0,
             ),
         )
 

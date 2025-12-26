@@ -164,10 +164,12 @@ def sample_entity():
     """Create a sample Entity"""
     return Entity(
         text="UK Government",
-        entity_type="ORG",
+        type="ORG",
         start_char=0,
         end_char=13,
         confidence=0.95,
+        context="The UK Government announced new AI regulations yesterday.",
+        entity_id="ent_001",
     )
 
 
@@ -212,15 +214,12 @@ def sample_storyline():
     """Create a sample Storyline"""
     return Storyline(
         storyline_id="story_001",
-        theme="AI Regulation",
         event_ids=["evt_001", "evt_002"],
-        entity_mentions=["UK Government", "EU Commission"],
-        temporal_span={
-            "start": "2025-12-01T00:00:00Z",
-            "end": "2025-12-26T00:00:00Z",
-        },
-        confidence=0.85,
-        summary="Government bodies announce AI regulations",
+        primary_entities=["UK Government", "EU Commission"],
+        domain="politics",
+        temporal_span=["2025-12-01T00:00:00Z", "2025-12-26T00:00:00Z"],
+        storyline_summary="Government bodies announce AI regulations",
+        key_events=["evt_001", "evt_002"],
     )
 
 
@@ -243,9 +242,10 @@ def sample_processed_document(sample_event, sample_entity, sample_storyline):
             cleaned_publication_date="2025-12-26T00:00:00Z",
         ),
         processing_metadata=ProcessingMetadata(
-            stage="nlp_processing",
-            version="1.0.0",
-            processed_at=datetime.utcnow().isoformat(),
+            processing_time_ms=1234.56,
+            entities_count=1,
+            events_count=1,
+            soa_triplets_count=1,
         ),
         extracted_entities=[sample_entity],
         events=[sample_event],
@@ -253,20 +253,22 @@ def sample_processed_document(sample_event, sample_entity, sample_storyline):
             EventLinkage(
                 source_event_id="evt_001",
                 target_event_id="evt_002",
-                linkage_type="causality",
-                confidence=0.75,
+                link_type="causality",
+                similarity_score=0.85,
+                semantic_similarity=0.80,
+                entity_overlap=0.75,
+                temporal_proximity=0.90,
+                domain_similarity=0.95,
             )
         ],
         storylines=[sample_storyline],
         extracted_soa_triplets=[
             SOATriplet(
-                subject_text="UK Government",
-                subject_type="ORG",
-                action_text="announced",
-                object_text="AI regulations",
-                object_type="POLICY",
+                subject={"text": "UK Government", "type": "ORG", "start": 0, "end": 13},
+                action={"text": "announced", "lemma": "announce", "start": 14, "end": 23},
+                object={"text": "AI regulations", "type": "POLICY", "start": 24, "end": 38},
                 confidence=0.90,
-                sentence_id=0,
+                sentence="The UK Government announced AI regulations yesterday.",
             )
         ],
     )
