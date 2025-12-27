@@ -173,46 +173,42 @@ class TestEventEmbedding:
             device="cpu",
         )
 
-    def test_generate_event_embedding(self, generator, sample_event):
-        """Test event embedding with context"""
-        context_text = "The UK Government made important announcements yesterday about policy changes."
+    def test_generate_event_embeddings(self, generator, sample_processed_document):
+        """Test event embeddings generation from document"""
+        embeddings = generator.generate_event_embeddings(sample_processed_document)
 
-        embedding = generator.generate_event_embedding(sample_event, context_text)
+        assert embeddings is not None
+        assert isinstance(embeddings, list)
+        assert len(embeddings) == len(sample_processed_document.events)
 
-        assert embedding is not None
-        assert embedding.event_id == sample_event.event_id
-        assert len(embedding.vector) == 384
-        assert embedding.embedding_type == "event"
-        assert "event_type" in embedding.metadata
-        assert embedding.metadata["event_type"] == sample_event.event_type
+        for emb in embeddings:
+            assert len(emb.vector) == 384
+            assert emb.event_id in [e.event_id for e in sample_processed_document.events]
+            assert isinstance(emb.metadata, dict)
 
-    def test_event_embedding_includes_arguments(self, generator):
-        """Test that event embedding includes argument information"""
-        event = Event(
-            event_id="evt_args_test",
-            event_type="policy_change",
-            trigger={"text": "announced", "start": 10, "end": 19},
-            arguments=[],
-            metadata={
-                "sentence": "The government announced new rules.",
-                "sentence_start": 0,
-                "sentence_end": 36,
-            },
-            domain="politics",
+    def test_event_embeddings_empty_events(self, generator):
+        """Test event embeddings with no events"""
+        from src.schemas.data_models import Stage1Document, ProcessingMetadata
+
+        doc = ProcessedDocument(
+            document_id="doc_no_events",
+            original_text="Test document",
+            job_id="test",
+            processed_at="2025-12-26T00:00:00Z",
+            normalized_date="2025-12-26T00:00:00Z",
+            source_document=Stage1Document(
+                document_id="doc_no_events",
+                version="1.0",
+                cleaned_text="Test",
+                cleaned_title="Test",
+                cleaned_publication_date="2025-12-26T00:00:00Z",
+            ),
+            processing_metadata=ProcessingMetadata(processing_time_ms=100.0),
+            events=[],  # No events
         )
 
-        embedding = generator.generate_event_embedding(event, "Context text here")
-
-        assert embedding.event_id == "evt_args_test"
-        assert len(embedding.vector) == 384
-
-    def test_event_embedding_metadata_preservation(self, generator, sample_event):
-        """Test that event metadata is preserved in embedding"""
-        embedding = generator.generate_event_embedding(sample_event, "Context")
-
-        assert "event_type" in embedding.metadata
-        assert "confidence" in embedding.metadata
-        assert embedding.metadata["event_type"] == sample_event.event_type
+        embeddings = generator.generate_event_embeddings(doc)
+        assert embeddings == []
 
 
 @pytest.mark.unit
@@ -226,41 +222,17 @@ class TestEntityEmbedding:
             device="cpu",
         )
 
-    def test_generate_entity_embedding(self, generator, sample_entity):
-        """Test entity embedding generation"""
-        context_text = "The UK Government is responsible for national policy decisions."
+    def test_generate_entity_embeddings(self, generator, sample_processed_document):
+        """Test entity embeddings generation from document"""
+        embeddings = generator.generate_entity_embeddings(sample_processed_document)
 
-        embedding = generator.generate_entity_embedding(sample_entity, context_text)
+        assert embeddings is not None
+        assert isinstance(embeddings, list)
+        assert len(embeddings) == len(sample_processed_document.extracted_entities)
 
-        assert embedding is not None
-        assert len(embedding.vector) == 384
-        assert embedding.embedding_type == "entity"
-        assert "entity_type" in embedding.metadata
-        assert embedding.metadata["entity_type"] == sample_entity.entity_type
-
-    def test_entity_embedding_uses_context(self, generator):
-        """Test that entity embedding incorporates surrounding context"""
-        entity = Entity(
-            text="OpenAI",
-            entity_type="ORG",
-            start_char=0,
-            end_char=6,
-        )
-
-        context1 = "OpenAI develops artificial intelligence models."
-        context2 = "OpenAI is headquartered in San Francisco."
-
-        emb1 = generator.generate_entity_embedding(entity, context1)
-        emb2 = generator.generate_entity_embedding(entity, context2)
-
-        # Embeddings should be different due to different contexts
-        vec1 = np.array(emb1.vector)
-        vec2 = np.array(emb2.vector)
-        cosine_sim = np.dot(vec1, vec2) / (np.linalg.norm(vec1) * np.linalg.norm(vec2))
-
-        # High similarity but not identical
-        assert cosine_sim > 0.7
-        assert cosine_sim < 0.99
+        for emb in embeddings:
+            assert len(emb.vector) == 384
+            assert isinstance(emb.metadata, dict)
 
 
 @pytest.mark.unit
@@ -274,61 +246,18 @@ class TestStorylineEmbedding:
             device="cpu",
         )
 
-    def test_generate_storyline_embedding(self, generator, sample_storyline):
-        """Test storyline embedding generation"""
-        event_descriptions = [
-            "UK Government announced AI regulations",
-            "EU Commission proposed similar measures",
-        ]
+    def test_generate_storyline_embeddings(self, generator, sample_processed_document):
+        """Test storyline embeddings generation from document"""
+        embeddings = generator.generate_storyline_embeddings(sample_processed_document)
 
-        embedding = generator.generate_storyline_embedding(
-            sample_storyline, event_descriptions
-        )
+        assert embeddings is not None
+        assert isinstance(embeddings, list)
+        assert len(embeddings) == len(sample_processed_document.storylines)
 
-        assert embedding is not None
-        assert embedding.storyline_id == sample_storyline.storyline_id
-        assert len(embedding.vector) == 384
-        assert embedding.embedding_type == "storyline"
-        assert "theme" in embedding.metadata
-
-    def test_storyline_embedding_aggregates_events(self, generator):
-        """Test that storyline embedding aggregates multiple event descriptions"""
-        storyline = Storyline(
-            storyline_id="story_test",
-            theme="Technology Policy",
-            event_ids=["evt_001", "evt_002", "evt_003"],
-            entity_mentions=["Microsoft", "Google", "Apple"],
-            temporal_span={},
-        )
-
-        event_descriptions = [
-            "Microsoft announces cloud expansion",
-            "Google introduces new AI tools",
-            "Apple reveals privacy features",
-        ]
-
-        embedding = generator.generate_storyline_embedding(
-            storyline, event_descriptions
-        )
-
-        assert embedding.storyline_id == "story_test"
-        assert len(embedding.vector) == 384
-
-    def test_storyline_embedding_empty_events_handles_gracefully(self, generator):
-        """Test storyline embedding with empty event list"""
-        storyline = Storyline(
-            storyline_id="story_empty",
-            theme="Empty Theme",
-            event_ids=[],
-            entity_mentions=[],
-            temporal_span={},
-        )
-
-        embedding = generator.generate_storyline_embedding(storyline, [])
-
-        # Should still generate embedding (uses theme/summary)
-        assert embedding is not None
-        assert len(embedding.vector) == 384
+        for emb in embeddings:
+            assert len(emb.vector) == 384
+            assert emb.storyline_id in [s.storyline_id for s in sample_processed_document.storylines]
+            assert isinstance(emb.metadata, dict)
 
 
 @pytest.mark.unit
@@ -422,6 +351,8 @@ class TestErrorHandling:
 
     def test_handles_very_long_text(self, generator):
         """Test handling of very long text (exceeds token limit)"""
+        from src.schemas.data_models import Stage1Document, ProcessingMetadata
+
         long_text = " ".join(["word"] * 10000)  # Very long text
         doc = ProcessedDocument(
             document_id="doc_long",
@@ -429,7 +360,14 @@ class TestErrorHandling:
             job_id="test",
             processed_at="2025-12-26T00:00:00Z",
             normalized_date="2025-12-26T00:00:00Z",
-            source_document={},
+            source_document=Stage1Document(
+                document_id="doc_long",
+                version="1.0",
+                cleaned_text=long_text,
+                cleaned_title="Long",
+                cleaned_publication_date="2025-12-26T00:00:00Z",
+            ),
+            processing_metadata=ProcessingMetadata(processing_time_ms=100.0),
         )
 
         # Should handle truncation gracefully

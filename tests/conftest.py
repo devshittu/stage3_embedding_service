@@ -100,6 +100,11 @@ def mock_redis():
         _store[key] = value
         return True
 
+    def setex(key, time, value):
+        """Set with expiration (used by JobManager)"""
+        _store[key] = value
+        return True
+
     def delete(*keys):
         for key in keys:
             _store.pop(key, None)
@@ -108,16 +113,27 @@ def mock_redis():
         return len(keys)
 
     def sadd(key, *values):
+        import builtins
         if key not in _sets:
-            _sets[key] = set()
+            _sets[key] = builtins.set()
         _sets[key].update(values)
         return len(values)
 
     def smembers(key):
-        return _sets.get(key, set())
+        import builtins
+        return _sets.get(key, builtins.set())
 
     def sismember(key, value):
-        return value in _sets.get(key, set())
+        import builtins
+        return value in _sets.get(key, builtins.set())
+
+    def srem(key, *values):
+        """Remove from set"""
+        if key in _sets:
+            for value in values:
+                _sets[key].discard(value)
+            return len(values)
+        return 0
 
     def lpush(key, *values):
         if key not in _lists:
@@ -125,13 +141,51 @@ def mock_redis():
         _lists[key].extend(reversed(values))
         return len(_lists[key])
 
+    def rpush(key, *values):
+        """Right push to list"""
+        if key not in _lists:
+            _lists[key] = []
+        _lists[key].extend(values)
+        return len(_lists[key])
+
+    def lpop(key):
+        """Left pop from list"""
+        if key in _lists and _lists[key]:
+            return _lists[key].pop(0)
+        return None
+
     def rpop(key):
         if key in _lists and _lists[key]:
             return _lists[key].pop()
         return None
 
+    def lrem(key, count, value):
+        """Remove from list"""
+        if key in _lists:
+            try:
+                while value in _lists[key]:
+                    _lists[key].remove(value)
+                return 1
+            except ValueError:
+                return 0
+        return 0
+
     def llen(key):
         return len(_lists.get(key, []))
+
+    def keys(pattern):
+        """Get keys matching pattern"""
+        import fnmatch
+        pattern_str = pattern if isinstance(pattern, str) else pattern.decode('utf-8')
+        pattern_str = pattern_str.replace('*', '.*')
+        import re
+        regex = re.compile(pattern_str)
+        matching = [k for k in _store.keys() if regex.match(k)]
+        return matching
+
+    def expire(key, time):
+        """Set expiration (no-op in mock)"""
+        return True
 
     def ping():
         return True
@@ -141,13 +195,20 @@ def mock_redis():
 
     mock_client.get.side_effect = get
     mock_client.set.side_effect = set
+    mock_client.setex.side_effect = setex
     mock_client.delete.side_effect = delete
     mock_client.sadd.side_effect = sadd
     mock_client.smembers.side_effect = smembers
     mock_client.sismember.side_effect = sismember
+    mock_client.srem.side_effect = srem
     mock_client.lpush.side_effect = lpush
+    mock_client.rpush.side_effect = rpush
+    mock_client.lpop.side_effect = lpop
     mock_client.rpop.side_effect = rpop
+    mock_client.lrem.side_effect = lrem
     mock_client.llen.side_effect = llen
+    mock_client.keys.side_effect = keys
+    mock_client.expire.side_effect = expire
     mock_client.ping.side_effect = ping
     mock_client.exists.side_effect = exists
 
@@ -275,13 +336,60 @@ def sample_processed_document(sample_event, sample_entity, sample_storyline):
 
 
 @pytest.fixture
-def sample_processed_documents(sample_processed_document):
+def sample_processed_documents(sample_entity, sample_event, sample_storyline):
     """Create multiple sample ProcessedDocuments for batch testing"""
+    from src.schemas.data_models import Stage1Document, ProcessingMetadata
+
     documents = []
     for i in range(5):
-        doc = sample_processed_document.model_copy(deep=True)
-        doc.document_id = f"doc_test_{i:03d}"
-        doc.source_document["document_id"] = f"doc_test_{i:03d}"
+        # Create new Stage1Document with unique ID
+        source_doc = Stage1Document(
+            document_id=f"doc_test_{i:03d}",
+            version="1.0",
+            cleaned_text=f"The UK Government announced new AI regulations yesterday. This follows a pilot program. Document {i}.",
+            cleaned_title=f"AI Regulations Announced - Document {i}",
+            cleaned_publication_date="2025-12-26T00:00:00Z",
+        )
+
+        # Create new ProcessedDocument
+        doc = ProcessedDocument(
+            document_id=f"doc_test_{i:03d}",
+            job_id="job_test_batch",
+            processed_at=datetime.utcnow().isoformat(),
+            normalized_date="2025-12-26T00:00:00Z",
+            original_text=f"The UK Government announced new AI regulations yesterday. This follows a pilot program. Document {i}.",
+            source_document=source_doc,
+            processing_metadata=ProcessingMetadata(
+                processing_time_ms=1234.56,
+                entities_count=1,
+                events_count=1,
+                soa_triplets_count=1,
+            ),
+            extracted_entities=[sample_entity],
+            events=[sample_event],
+            event_linkages=[
+                EventLinkage(
+                    source_event_id="evt_001",
+                    target_event_id="evt_002",
+                    link_type="causality",
+                    similarity_score=0.85,
+                    semantic_similarity=0.80,
+                    entity_overlap=0.75,
+                    temporal_proximity=0.90,
+                    domain_similarity=0.95,
+                )
+            ],
+            storylines=[sample_storyline],
+            extracted_soa_triplets=[
+                SOATriplet(
+                    subject={"text": "UK Government", "type": "ORG", "start": 0, "end": 13},
+                    action={"text": "announced", "lemma": "announce", "start": 14, "end": 23},
+                    object={"text": "AI regulations", "type": "POLICY", "start": 24, "end": 38},
+                    confidence=0.90,
+                    sentence="The UK Government announced AI regulations yesterday.",
+                )
+            ],
+        )
         documents.append(doc)
     return documents
 
