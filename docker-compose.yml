@@ -35,6 +35,7 @@ services:
       - ./logs:/app/logs
       - ./config:/app/config
       - ./src:/app/src  # Mount source code for hot reloading
+      - ./tests:/app/tests  # Mount tests for development
       - model-cache:/root/.cache/huggingface
     environment:
       - PYTHONPATH=/app
@@ -83,6 +84,7 @@ services:
       - ./logs:/app/logs
       - ./config:/app/config
       - ./src:/app/src  # Mount source code for hot reloading
+      - ./tests:/app/tests  # Mount tests for development
       - model-cache:/root/.cache/huggingface
     environment:
       - PYTHONPATH=/app
